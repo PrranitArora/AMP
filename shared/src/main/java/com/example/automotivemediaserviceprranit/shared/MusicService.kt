@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -16,6 +18,7 @@ import android.support.v4.media.MediaDescriptionCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.app.NotificationCompat as MediaNotificationCompat
@@ -40,6 +43,9 @@ import java.io.IOException
  *   - Pass [EXTRA_PLAYLIST_ID] in the extras to tell the service which playlist
  *     to use as the queue context; omit it (or send [MEDIA_ALL_SONGS_ID]) to
  *     use the flat all-songs list.
+ *
+ * Also hosts the Race Car Sound feature ([RaceCarMode]), which revs an engine over the
+ * music while the car accelerates.
  */
 class MusicService : MediaBrowserServiceCompat() {
 
@@ -58,11 +64,26 @@ class MusicService : MediaBrowserServiceCompat() {
 
         private const val CHANNEL_ID      = "music_playback_channel"
         private const val NOTIFICATION_ID = 101
+        private const val TAG             = "MusicService"
+
+        /** Music volume while another app briefly needs to be heard. */
+        private const val FOCUS_DUCK_VOLUME  = 0.2f
+        /** Music volume while the race-car engine is revving. */
+        private const val ENGINE_DUCK_VOLUME = 0.4f
 
         const val ACTION_PLAY_PAUSE = "com.example.automotivemediaserviceprranit.PLAY_PAUSE"
         const val ACTION_NEXT       = "com.example.automotivemediaserviceprranit.NEXT"
         const val ACTION_PREVIOUS   = "com.example.automotivemediaserviceprranit.PREVIOUS"
         const val ACTION_STOP       = "com.example.automotivemediaserviceprranit.STOP"
+    }
+
+    /** Whether our music may currently be heard, as far as the system is concerned. */
+    private enum class MusicFocus {
+        /** Not playing. */
+        NONE,
+        HELD,
+        /** Another app needs to be heard for a moment, e.g. directions or a call. */
+        LENT
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -111,6 +132,19 @@ class MusicService : MediaBrowserServiceCompat() {
 
     private var audioFocusReq: AudioFocusRequest? = null
 
+    // Race Car Sound
+    private lateinit var settings: SharedPreferences
+    private lateinit var raceCarMode: RaceCarMode
+    private val raceCarSound = RaceCarSound()
+    private var engineFocusReq: AudioFocusRequest? = null
+    /** Whether the engine is being heard right now. */
+    private var engineOn = false
+    /** Set when the engine must stay quiet until the car next stops accelerating. */
+    private var engineMuted = false
+    /** Whether another app has asked us to lower the music. */
+    private var focusDucked = false
+    private var musicFocus = MusicFocus.NONE
+
     // ─────────────────────────────────────────────────────────────────────────
     // Lifecycle
     // ─────────────────────────────────────────────────────────────────────────
@@ -148,6 +182,11 @@ class MusicService : MediaBrowserServiceCompat() {
             allSongs  = loaded
             playlists = loaded.groupBy { it.folderName }
         }.start()
+
+        raceCarMode = RaceCarMode(this, ::onCarAcceleration)
+        settings = getSharedPreferences(RaceCarMode.PREF_FILE, MODE_PRIVATE)
+        settings.registerOnSharedPreferenceChangeListener(settingsListener)
+        if (RaceCarMode.isEnabled(this)) raceCarMode.start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -162,6 +201,8 @@ class MusicService : MediaBrowserServiceCompat() {
     }
 
     override fun onDestroy() {
+        settings.unregisterOnSharedPreferenceChangeListener(settingsListener)
+        raceCarMode.stop()
         releasePlayer()
         mediaSession.release()
         super.onDestroy()
@@ -423,6 +464,7 @@ class MusicService : MediaBrowserServiceCompat() {
                 releasePlayer(); return
             }
             setOnPreparedListener { mp ->
+                applyMusicVolume()
                 mp.start()
                 publishState(PlaybackStateCompat.STATE_PLAYING, 0)
                 pushToForeground()
@@ -454,18 +496,33 @@ class MusicService : MediaBrowserServiceCompat() {
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
-            AudioManager.AUDIOFOCUS_LOSS                    -> sessionCallback.onPause()
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT          -> mediaPlayer?.pause()
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> mediaPlayer?.setVolume(0.2f, 0.2f)
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                muteEngine()
+                sessionCallback.onPause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                musicFocus = MusicFocus.LENT
+                muteEngine()
+                mediaPlayer?.pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                musicFocus = MusicFocus.LENT
+                muteEngine()   // usually spoken directions
+                focusDucked = true
+                applyMusicVolume()
+            }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                mediaPlayer?.setVolume(1f, 1f)
+                musicFocus = MusicFocus.HELD
+                focusDucked = false
+                applyMusicVolume()
                 if (mediaPlayer?.isPlaying == false) mediaPlayer?.start()
             }
         }
     }
 
     private fun requestAudioFocus(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        abandonEngineFocus()   // the music's focus covers the engine too
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -483,15 +540,104 @@ class MusicService : MediaBrowserServiceCompat() {
                 focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN
             ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
+        if (granted) {
+            musicFocus = MusicFocus.HELD
+            focusDucked = false
+            applyMusicVolume()
+        }
+        return granted
     }
 
     private fun abandonAudioFocus() {
+        musicFocus = MusicFocus.NONE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             audioFocusReq?.let { audioManager.abandonAudioFocusRequest(it) }
         } else {
             @Suppress("DEPRECATION")
             audioManager.abandonAudioFocus(focusChangeListener)
         }
+    }
+
+    private fun applyMusicVolume() {
+        val volume = when {
+            focusDucked -> FOCUS_DUCK_VOLUME
+            engineOn    -> ENGINE_DUCK_VOLUME
+            else        -> 1f
+        }
+        mediaPlayer?.setVolume(volume, volume)
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Race Car Sound
+    // ─────────────────────────────────────────────────────────────────────────
+
+    // Held in a field because SharedPreferences only keeps a weak reference to it
+    private val settingsListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == RaceCarMode.KEY_ENABLED) {
+                if (RaceCarMode.isEnabled(this)) raceCarMode.start() else raceCarMode.stop()
+                // Switch the running service to or from the location type
+                if (mediaPlayer?.isPlaying == true) pushToForeground()
+            }
+        }
+
+    /** [intensity] is 0 when the car is not accelerating, otherwise up to 1. */
+    private fun onCarAcceleration(intensity: Float) {
+        if (intensity == 0f) {
+            engineMuted = false
+            stopEngine()
+            return
+        }
+        if (engineMuted) return
+        if (!engineOn) {
+            val allowed = when (musicFocus) {
+                MusicFocus.HELD -> true                    // mix the engine into our music
+                MusicFocus.LENT -> false
+                MusicFocus.NONE -> requestEngineFocus()    // refused during a phone call
+            }
+            if (!allowed) {
+                engineMuted = true
+                return
+            }
+            engineOn = true
+            applyMusicVolume()
+        }
+        raceCarSound.setThrottle(intensity)
+    }
+
+    private fun stopEngine() {
+        if (!engineOn) return
+        engineOn = false
+        raceCarSound.setThrottle(0f)
+        applyMusicVolume()
+        abandonEngineFocus()
+    }
+
+    private fun abandonEngineFocus() {
+        engineFocusReq?.let { audioManager.abandonAudioFocusRequest(it) }
+        engineFocusReq = null
+    }
+
+    private fun muteEngine() {
+        if (!engineOn) return
+        engineMuted = true
+        stopEngine()
+    }
+
+    private fun requestEngineFocus(): Boolean {
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener { change -> if (change < 0) muteEngine() }
+            .build()
+        val granted =
+            audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (granted) engineFocusReq = req
+        return granted
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -546,7 +692,39 @@ class MusicService : MediaBrowserServiceCompat() {
             .build()
     }
 
-    private fun pushToForeground()   { startForeground(NOTIFICATION_ID, buildNotification()) }
+    private fun pushToForeground() {
+        // Without this the service only lives as long as something is bound to it, so the
+        // music would stop whenever Android closes the phone UI.
+        try {
+            startService(Intent(this, MusicService::class.java))
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Playing only while a media browser stays connected", e)
+        }
+
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification)
+            return
+        }
+        val playback = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        if (RaceCarMode.isEnabled(this) && RaceCarMode.hasLocationPermission(this)) {
+            // The location type keeps GPS speed coming with the phone locked.
+            try {
+                startForeground(
+                    NOTIFICATION_ID, notification,
+                    playback or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                )
+                raceCarMode.start()   // picks up GPS if permission is new
+                return
+            } catch (e: SecurityException) {
+                // Not allowed when playback was started without the app being opened,
+                // for example from Android Auto.  The motion sensors still work.
+                Log.i(TAG, "GPS speed is unavailable in the background", e)
+            }
+        }
+        startForeground(NOTIFICATION_ID, notification, playback)
+    }
+
     private fun refreshNotification() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
     }

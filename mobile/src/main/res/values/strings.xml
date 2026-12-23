@@ -8,6 +8,12 @@
     <string name="settings_power_off_hint">Off — drive-state monitoring disabled</string>
     <string name="settings_power_on_hint">On — monitoring speed &amp; acceleration</string>
 
+    <!-- Race car toggle -->
+    <string name="settings_race_car_title">Race Car Sound</string>
+    <string name="settings_race_car_off_hint">Off — no engine sound</string>
+    <string name="settings_race_car_on_hint">On — revs when you accelerate, while music is playing or AMP is open</string>
+    <string name="settings_race_car_no_gps_hint">On — using motion sensors only. Allow precise location for better accuracy.</string>
+
     <!-- Playlist color -->
     <string name="settings_section_color">Playlist Card Color</string>
     <string name="settings_color_hint">Drag the slider to choose a base hue. The playlist cards will fade from a light tint at the top to a deep shade at the bottom.</string>

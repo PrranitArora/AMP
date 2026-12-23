@@ -35,4 +35,6 @@ android {
 
 dependencies {
     implementation libs.androidx.media
+
+    testImplementation libs.junit
 }

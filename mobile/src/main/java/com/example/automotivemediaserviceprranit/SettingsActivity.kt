@@ -1,5 +1,6 @@
 package com.example.automotivemediaserviceprranit
 
+import android.Manifest
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -7,11 +8,13 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.view.View
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import com.example.automotivemediaserviceprranit.shared.RaceCarMode
 
 /**
- * Settings screen — lets the user pick the base hue for the playlist card gradient.
+ * Settings screen — drive-mode switches, and the base hue for the playlist card gradient.
  *
  * The chosen hue is stored in SharedPreferences under [PREF_FILE] / [KEY_PLAYLIST_HUE].
  * [MainActivity] reads this value when it connects to MusicService and whenever it
@@ -28,7 +31,7 @@ import androidx.appcompat.widget.SwitchCompat
 class SettingsActivity : AppCompatActivity() {
 
     companion object {
-        const val PREF_FILE        = "amp_settings"
+        const val PREF_FILE        = RaceCarMode.PREF_FILE
         const val KEY_PLAYLIST_HUE = "playlist_hue"
         const val DEFAULT_HUE      = 120f   // green — matches the original hardcoded gradient
 
@@ -41,6 +44,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var llPowerRow:       LinearLayout
     private lateinit var swPower:          SwitchCompat
     private lateinit var tvPowerSubtitle:  TextView
+    private lateinit var llRaceCarRow:     LinearLayout
+    private lateinit var swRaceCar:        SwitchCompat
+    private lateinit var tvRaceCarSubtitle: TextView
     private lateinit var vRainbowStrip:    View
     private lateinit var vGradientPreview: View
     private lateinit var vHueDot:          View
@@ -50,6 +56,11 @@ class SettingsActivity : AppCompatActivity() {
     // ── State ─────────────────────────────────────────────────────────────────
 
     private var currentHue: Float = DEFAULT_HUE
+
+    /** Race Car Sound still works without location, so it turns on whatever the answer. */
+    private val raceCarLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { setRaceCarEnabled(true) }
 
     // ─────────────────────────────────────────────────────────────────────────
     // Lifecycle
@@ -68,6 +79,7 @@ class SettingsActivity : AppCompatActivity() {
         setupRainbowStrip()
         setupHuePicker()
         setupPowerToggle()
+        setupRaceCarToggle()
 
         // Back button
         findViewById<android.widget.ImageButton>(R.id.ibSettingsBack)
@@ -82,6 +94,9 @@ class SettingsActivity : AppCompatActivity() {
         llPowerRow       = findViewById(R.id.llPowerRow)
         swPower          = findViewById(R.id.swPower)
         tvPowerSubtitle  = findViewById(R.id.tvPowerSubtitle)
+        llRaceCarRow     = findViewById(R.id.llRaceCarRow)
+        swRaceCar        = findViewById(R.id.swRaceCar)
+        tvRaceCarSubtitle = findViewById(R.id.tvRaceCarSubtitle)
         vRainbowStrip    = findViewById(R.id.vRainbowStrip)
         vGradientPreview = findViewById(R.id.vGradientPreview)
         vHueDot          = findViewById(R.id.vHueDot)
@@ -109,6 +124,43 @@ class SettingsActivity : AppCompatActivity() {
         tvPowerSubtitle.setText(
             if (enabled) R.string.settings_power_on_hint
             else         R.string.settings_power_off_hint
+        )
+    }
+
+    private fun setupRaceCarToggle() {
+        showRaceCarState(RaceCarMode.isEnabled(this))
+        llRaceCarRow.setOnClickListener {
+            when {
+                swRaceCar.isChecked                     -> setRaceCarEnabled(false)
+                RaceCarMode.hasLocationPermission(this) -> setRaceCarEnabled(true)
+                else -> raceCarLocationLauncher.launch(
+                    // Android 12+ ignores a request for fine location on its own
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+        }
+    }
+
+    /** Saves the choice; MusicService is listening for it and reacts straight away. */
+    private fun setRaceCarEnabled(enabled: Boolean) {
+        getSharedPreferences(PREF_FILE, MODE_PRIVATE)
+            .edit()
+            .putBoolean(RaceCarMode.KEY_ENABLED, enabled)
+            .apply()
+        showRaceCarState(enabled)
+    }
+
+    private fun showRaceCarState(enabled: Boolean) {
+        swRaceCar.isChecked = enabled
+        tvRaceCarSubtitle.setText(
+            when {
+                !enabled                                -> R.string.settings_race_car_off_hint
+                RaceCarMode.hasLocationPermission(this) -> R.string.settings_race_car_on_hint
+                else                                    -> R.string.settings_race_car_no_gps_hint
+            }
         )
     }
 

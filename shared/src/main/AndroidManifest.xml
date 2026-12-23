@@ -16,12 +16,13 @@
             app manifests inherit it via manifest merge.
 
             foregroundServiceType="mediaPlayback" is required on API 29+ to call
-            startForeground() from a media service.
+            startForeground() from a media service.  The location type is only used while
+            Race Car Sound is on, so that GPS speed keeps arriving with the phone locked.
         -->
         <service
             android:name="com.example.automotivemediaserviceprranit.shared.MusicService"
             android:exported="true"
-            android:foregroundServiceType="mediaPlayback">
+            android:foregroundServiceType="mediaPlayback|location">
             <intent-filter>
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
