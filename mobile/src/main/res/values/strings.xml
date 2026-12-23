@@ -6,7 +6,7 @@
     <string name="settings_section_power">Drive Mode</string>
     <string name="settings_power_title">Power</string>
     <string name="settings_power_off_hint">Off — drive-state monitoring disabled</string>
-    <string name="settings_power_on_hint">On — monitoring speed &amp; acceleration</string>
+    <string name="settings_power_on_hint">On — monitoring acceleration</string>
 
     <!-- Race car toggle -->
     <string name="settings_race_car_title">Race Car Sound</string>

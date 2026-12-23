@@ -127,14 +127,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDriveState: TextView
     private var driveMonitor: DriveStateMonitor? = null
 
-    /** Result launcher for the fine-location permission request. */
-    private val locationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        // Restart the monitor now that we know whether GPS is available
-        startDriveMonitorIfEnabled(hasGps = granted)
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
     // Seek ticker
     // ─────────────────────────────────────────────────────────────────────────
@@ -564,32 +556,8 @@ class MainActivity : AppCompatActivity() {
     // Drive-state monitor helpers
     // ─────────────────────────────────────────────────────────────────────────
 
-    /**
-     * Reads the Power pref and starts [DriveStateMonitor] if enabled.
-     * Requests location permission first if it hasn't been granted yet.
-     */
+    /** Reads the Power pref and starts [DriveStateMonitor] if enabled. */
     private fun checkAndStartDriveMonitor() {
-        val powerOn = getSharedPreferences(SettingsActivity.PREF_FILE, MODE_PRIVATE)
-            .getBoolean(SettingsActivity.KEY_POWER_ENABLED, false)
-
-        if (!powerOn) {
-            hideDriveState()
-            return
-        }
-
-        val hasGps = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (hasGps) {
-            startDriveMonitorIfEnabled(hasGps = true)
-        } else {
-            // Ask for location permission; the launcher callback will call start() on result
-            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-    }
-
-    private fun startDriveMonitorIfEnabled(hasGps: Boolean) {
         val powerOn = getSharedPreferences(SettingsActivity.PREF_FILE, MODE_PRIVATE)
             .getBoolean(SettingsActivity.KEY_POWER_ENABLED, false)
         if (!powerOn) { hideDriveState(); return }
@@ -597,7 +565,7 @@ class MainActivity : AppCompatActivity() {
         driveMonitor?.stop()
         driveMonitor = DriveStateMonitor(this) { state ->
             runOnUiThread { showDriveState(state) }
-        }.also { it.start(withGps = hasGps) }
+        }.also { it.start() }
     }
 
     private fun showDriveState(state: DriveStateMonitor.DriveState) {
