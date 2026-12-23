@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -576,8 +575,6 @@ class MusicService : MediaBrowserServiceCompat() {
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == RaceCarMode.KEY_ENABLED) {
                 if (RaceCarMode.isEnabled(this)) raceCarMode.start() else raceCarMode.stop()
-                // Switch the running service to or from the location type
-                if (mediaPlayer?.isPlaying == true) pushToForeground()
             }
         }
 
@@ -701,28 +698,7 @@ class MusicService : MediaBrowserServiceCompat() {
             Log.w(TAG, "Playing only while a media browser stays connected", e)
         }
 
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification)
-            return
-        }
-        val playback = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        if (RaceCarMode.isEnabled(this) && RaceCarMode.hasLocationPermission(this)) {
-            // The location type keeps GPS speed coming with the phone locked.
-            try {
-                startForeground(
-                    NOTIFICATION_ID, notification,
-                    playback or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                )
-                raceCarMode.start()   // picks up GPS if permission is new
-                return
-            } catch (e: SecurityException) {
-                // Not allowed when playback was started without the app being opened,
-                // for example from Android Auto.  The motion sensors still work.
-                Log.i(TAG, "GPS speed is unavailable in the background", e)
-            }
-        }
-        startForeground(NOTIFICATION_ID, notification, playback)
+        startForeground(NOTIFICATION_ID, buildNotification())
     }
 
     private fun refreshNotification() {

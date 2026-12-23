@@ -12,7 +12,6 @@
     <string name="settings_race_car_title">Race Car Sound</string>
     <string name="settings_race_car_off_hint">Off — no engine sound</string>
     <string name="settings_race_car_on_hint">On — revs when you accelerate, while music is playing or AMP is open</string>
-    <string name="settings_race_car_no_gps_hint">On — using motion sensors only. Allow precise location for better accuracy.</string>
 
     <!-- Playlist color -->
     <string name="settings_section_color">Playlist Card Color</string>

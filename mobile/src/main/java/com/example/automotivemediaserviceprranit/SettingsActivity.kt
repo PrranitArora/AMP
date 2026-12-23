@@ -1,6 +1,5 @@
 package com.example.automotivemediaserviceprranit
 
-import android.Manifest
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -8,7 +7,6 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.view.View
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import com.example.automotivemediaserviceprranit.shared.RaceCarMode
@@ -56,11 +54,6 @@ class SettingsActivity : AppCompatActivity() {
     // ── State ─────────────────────────────────────────────────────────────────
 
     private var currentHue: Float = DEFAULT_HUE
-
-    /** Race Car Sound still works without location, so it turns on whatever the answer. */
-    private val raceCarLocationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { setRaceCarEnabled(true) }
 
     // ─────────────────────────────────────────────────────────────────────────
     // Lifecycle
@@ -129,19 +122,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun setupRaceCarToggle() {
         showRaceCarState(RaceCarMode.isEnabled(this))
-        llRaceCarRow.setOnClickListener {
-            when {
-                swRaceCar.isChecked                     -> setRaceCarEnabled(false)
-                RaceCarMode.hasLocationPermission(this) -> setRaceCarEnabled(true)
-                else -> raceCarLocationLauncher.launch(
-                    // Android 12+ ignores a request for fine location on its own
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
-                )
-            }
-        }
+        llRaceCarRow.setOnClickListener { setRaceCarEnabled(!swRaceCar.isChecked) }
     }
 
     /** Saves the choice; MusicService is listening for it and reacts straight away. */
@@ -156,11 +137,8 @@ class SettingsActivity : AppCompatActivity() {
     private fun showRaceCarState(enabled: Boolean) {
         swRaceCar.isChecked = enabled
         tvRaceCarSubtitle.setText(
-            when {
-                !enabled                                -> R.string.settings_race_car_off_hint
-                RaceCarMode.hasLocationPermission(this) -> R.string.settings_race_car_on_hint
-                else                                    -> R.string.settings_race_car_no_gps_hint
-            }
+            if (enabled) R.string.settings_race_car_on_hint
+            else         R.string.settings_race_car_off_hint
         )
     }
 

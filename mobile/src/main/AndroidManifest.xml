@@ -29,9 +29,6 @@
     <!--  Required for foregroundServiceType="mediaPlayback" on API 34+  -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
-    <!--  Lets Race Car Sound read GPS speed while music plays with the phone locked  -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-
     <!-- ── Notification permission (API 33+) ───────────────────────── -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
